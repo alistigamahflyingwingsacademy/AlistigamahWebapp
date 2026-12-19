@@ -2080,15 +2080,24 @@
         // ============================================================
         //  PRINT RESULT SLIP
         // ============================================================
-        async function printResultSlip(studentId, term, year) {
+        async function printResultSlip(studentId, term, year, parentView) {
             var student = schoolData.students.find(function(s) { return s.id == studentId; });
             if (!student) { showToast('Student not found', true); return; }
             var subjectsResults = schoolData.results.filter(function(r) { return r.student_id == studentId && r.term === term && r.year == year; });
-            var extra = schoolData.resultExtras.find(function(e) { return e.student_id == studentId && e.term === term && e.year == year; }) || { remarks: '' };
+            var extra = schoolData.resultExtras.find(function(e) { return e.student_id == studentId && e.term === term && e.year == year; }) ||
+                { qualities: {}, remarks: '' };
             var totalMarks = subjectsResults.reduce(function(s, sub) { return s + (sub.total || 0); }, 0);
             var avg = subjectsResults.length ? (totalMarks / subjectsResults.length).toFixed(1) : 0;
             var grade = avg >= 80 ? 'A' : avg >= 70 ? 'B' : avg >= 60 ? 'C' : avg >= 50 ? 'D' : 'F';
             var remarks = extra.remarks || (grade === 'A' ? 'Excellent' : grade === 'B' ? 'Good' : grade === 'C' ? 'Average' : 'Needs Improvement');
+            var qualitiesHtml = parentView ?
+                '<h3>Personal &amp; Social Qualities / الصفات الشخصية والاجتماعية</h3><table class="results-table"><thead><tr><th>Quality</th><th>الصفة</th><th>Grade</th></tr></thead><tbody>' +
+                QUALITIES.map(function(q) {
+                    return '<tr><td>' + escapeHtml(q) + '</td><td>' + escapeHtml(QUALITIES_ARABIC[q] || '') +
+                        '</td><td>' + escapeHtml((extra.qualities && extra.qualities[q]) || 'Good') + '</td></tr>';
+                }).join('') + '</tbody></table>' : '';
+            var signaturesHtml = parentView ? '' :
+                '<div class="signature"><div>_________________<br>Class Teacher</div><div>_________________<br>Headteacher</div></div>';
             var slipHtml =
                 '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Result Slip - ' + escapeHtml(student.name) +
                 '</title><style>body{font-family:"Times New Roman",serif;margin:0;padding:0.5in;}.slip{max-width:700px;margin:0 auto;border:1px solid #000;padding:20px;}.header{text-align:center;border-bottom:2px solid #000;margin-bottom:20px;}.header img{max-height:70px;display:block;margin:0 auto 5px;}.header h1{margin:0;font-size:24px;}.student-info{width:100%;margin-bottom:20px;}.results-table{width:100%;border-collapse:collapse;margin-top:20px;}.results-table th,.results-table td{border:1px solid #000;padding:8px;text-align:center;}.remarks{margin-top:20px;font-style:italic;}.signature{margin-top:40px;display:flex;justify-content:space-between;}.footer{margin-top:20px;text-align:center;font-size:12px;}@media print{.no-print{display:none;}}</style></head><body><div class="slip"><div class="header"><img src="logo.jpg" alt="School Logo" onerror="this.style.display=\'none\'"><h1>Al‑Istiqaamah Flying Wings Academy</h1><h2>RESULT SLIP</h2><p>' +
@@ -2102,8 +2111,8 @@
                     return '<tr><td>' + escapeHtml(sub.subject) + '</td><td>' + (sub.ca1 || 0) + '</td><td>' + (sub.ca2 || 0) +
                         '</td><td>' + (sub.exam || 0) + '</td><td>' + total + '</td><td>' + grd + '</td></tr>';
                 }).join('') +
-                '</tbody></table><div class="remarks"><strong>Remarks:</strong> ' + escapeHtml(remarks) +
-                '</div><div class="signature"><div>_________________<br>Class Teacher</div><div>_________________<br>Headteacher</div></div><div class="footer">School stamp required</div></div><div class="no-print" style="text-align:center;margin-top:20px;"><button onclick="window.print();">Print Result</button><button onclick="window.close();">Close</button></div></body></html>';
+                '</tbody></table>' + qualitiesHtml + '<div class="remarks"><strong>Remarks:</strong> ' + escapeHtml(remarks) +
+                '</div>' + signaturesHtml + '<div class="footer">School stamp required</div></div><div class="no-print" style="text-align:center;margin-top:20px;"><button onclick="window.print();">Print Result</button><button onclick="window.close();">Close</button></div></body></html>';
             var win = window.open();
             win.document.write(slipHtml);
             win.document.close();
@@ -2122,6 +2131,9 @@
                 '</select><select id="resultClassFilter"><option value="all">All Classes</option>' + CLASSES.map(
                     function(c) { return '<option>' + c + '</option>'; }).join('') +
                 '</select><input id="resultSearch" placeholder="🔍 Search student" class="flex-1"></div><select id="resultStudentSelect" class="border p-3 w-full mb-4 rounded-xl"></select>';
+            if (!adminMode) html +=
+                '<div class="flex gap-2 mb-4"><label for="parentYearSelect" class="font-medium">Year:</label><input type="number" id="parentYearSelect" value="' + currentYear +
+                '" class="border p-2 rounded w-28"><button id="parentLoadResultBtn" class="apply-btn px-4 py-2 rounded">Load Result</button></div>';
             html +=
                 '<div id="termTabs" class="flex gap-2 mb-5 flex-wrap"></div><div id="reportCardContainer"></div><div class="flex gap-3 mt-5 no-print"><button id="printReportBtn" class="apply-btn px-6 py-2 rounded-full"><i class="fas fa-print mr-2"></i>Print Full Report</button><button id="printResultSlipBtn" class="apply-btn px-6 py-2 rounded-full bg-emerald-600"><i class="fas fa-receipt mr-2"></i>Print Result Slip</button></div></div>';
             document.getElementById('mainContent').innerHTML = html;
@@ -2134,7 +2146,15 @@
                     renderReportCard(e.target.value);
                 });
             }
-            var currentTerm = '1st Term';
+            var currentTerm = '1st Term', selectedYear = currentYear;
+            if (!adminMode) {
+                document.getElementById('parentLoadResultBtn').addEventListener('click', function() {
+                    var year = parseInt(document.getElementById('parentYearSelect').value, 10);
+                    if (!Number.isInteger(year)) { showToast('Enter a valid year', true); return; }
+                    selectedYear = year;
+                    renderReportCard(currentUser.studentId);
+                });
+            }
 
             function filterStudents() {
                 if (!adminMode) return;
@@ -2171,7 +2191,7 @@
                 if (!sid) return;
                 var student = schoolData.students.find(function(s) { return s.id == sid; });
                 if (!student) return;
-                var term = currentTerm, year = currentYear;
+                var term = currentTerm, year = selectedYear;
                 var subjectsResults = schoolData.results.filter(function(r) { return r.student_id == sid && r.term === term && r.year == year; });
                 var extra = schoolData.resultExtras.find(function(e) { return e.student_id == sid && e.term === term && e.year == year; }) ||
                     { qualities: {}, days_present: 0, remarks: '' };
@@ -2221,19 +2241,19 @@
                     '</tbody></table></div><h4 class="font-bold mt-4">🌟 Personal &amp; Social Qualities / الصفات الشخصية والاجتماعية</h4><div class="overflow-x-auto"><table class="w-full border mt-2"><thead><tr><th>Quality</th><th>الصفة</th><th>Grade</th></tr></thead><tbody>' +
                     QUALITIES.map(function(q) {
                         return '<tr><td>' + q + '</td><td>' + QUALITIES_ARABIC[q] +
-                            '</td><td><select class="quality-select" data-quality="' + q + '" data-student="' + sid +
+                            '</td><td>' + (adminMode ? '<select class="quality-select" data-quality="' + q + '" data-student="' + sid +
                             '" data-term="' + term + '" data-year="' + year + '">' +
                             ['Excellent', 'Very Good', 'Good', 'Fair', 'Poor'].map(function(g) {
                                 return '<option ' + (g === ((extra.qualities && extra.qualities[q]) || 'Good') ? 'selected' : '') + '>' + g + '</option>';
-                            }).join('') + '</select></td></tr>';
+                            }).join('') + '</select>' : escapeHtml((extra.qualities && extra.qualities[q]) || 'Good')) + '</td></tr>';
                     }).join('') +
                     '</tbody></table></div><p class="mt-3"><strong>Remarks / ملاحظات:</strong> <span class="editable-remarks" data-field="remarks" data-student="' +
                     sid + '" data-term="' + term + '" data-year="' + year + '">' + escapeHtml(extra.remarks || '') +
                     '</span></p><div class="mt-4 text-center"><p class="font-bold">Average: ' + avg + '% (' + gradeStatus +
-                    ')</p></div><div class="flex justify-between mt-5 text-sm"><span>Teacher\'s Signature: ______________</span><span>Headteacher\'s Signature: ______________</span></div></div>';
+                    ')</p></div>' + (adminMode ? '<div class="flex justify-between mt-5 text-sm"><span>Teacher\'s Signature: ______________</span><span>Headteacher\'s Signature: ______________</span></div>' : '') + '</div>';
 
                 document.getElementById('reportCardContainer').innerHTML = cardHtml;
-                attachResultEditable(sid);
+                if (adminMode) attachResultEditable(sid);
 
                 document.getElementById('printReportBtn').onclick = function() {
                     const content = document.getElementById('reportCardContainer').innerHTML;
@@ -2250,7 +2270,7 @@
                         '<scr' + 'ipt>window.onload=function(){window.print();};</scr' + 'ipt></body></html>');
                     win.document.close();
                 };
-                document.getElementById('printResultSlipBtn').onclick = function() { printResultSlip(sid, term, year); };
+                document.getElementById('printResultSlipBtn').onclick = function() { printResultSlip(sid, term, year, !adminMode); };
             }
 
             function attachResultEditable(sid) {
@@ -3699,57 +3719,13 @@
         //  PARENT FUNCTIONS
         // ============================================================
         async function parentResultViewSimple() {
-            var studentId = currentUser.studentId;
-            if (!studentId) {
+            if (!currentUser.studentId) {
                 showToast('No student linked to this parent account', true);
                 document.getElementById('mainContent').innerHTML =
                     '<div class="card p-6 text-center text-red-600">No student linked. Please contact school admin.</div>';
                 return;
             }
-            var student = schoolData.students.find(function(s) { return s.id == studentId; });
-            if (!student) { showToast('Student data missing', true); return; }
-            var currentYear = new Date().getFullYear();
-            var html =
-                '<div class="card p-6 bg-white rounded-2xl shadow"><h2 class="text-2xl font-bold mb-4">Result for ' + escapeHtml(student.name) +
-                ' (' + escapeHtml(student.reg_number) + ')</h2><div class="flex gap-2 mb-4 flex-wrap"><select id="parentTermSelect" class="border p-2 rounded">' +
-                TERMS.map(function(t) { return '<option>' + t + '</option>'; }).join('') +
-                '</select><input type="number" id="parentYearSelect" value="' + currentYear +
-                '" class="border p-2 rounded w-28"><button id="parentLoadResultBtn" class="apply-btn px-4 py-2 rounded">Load Result</button><button id="parentPrintResultBtn" class="apply-btn px-4 py-2 rounded bg-emerald-600">Print Result Slip</button></div><div id="parentResultContainer"></div></div>';
-            document.getElementById('mainContent').innerHTML = html;
-
-            async function loadResult() {
-                var term = document.getElementById('parentTermSelect').value;
-                var year = parseInt(document.getElementById('parentYearSelect').value);
-                var subjectsResults = schoolData.results.filter(function(r) { return r.student_id == studentId && r.term === term && r.year === year; });
-                var extra = schoolData.resultExtras.find(function(e) { return e.student_id == studentId && e.term === term && e.year === year; }) || { remarks: '' };
-                var totalMarks = subjectsResults.reduce(function(s, sub) { return s + (sub.total || 0); }, 0);
-                var avg = subjectsResults.length ? (totalMarks / subjectsResults.length).toFixed(1) : 0;
-                var grade = avg >= 80 ? 'A' : avg >= 70 ? 'B' : avg >= 60 ? 'C' : avg >= 50 ? 'D' : 'F';
-                var remarks = extra.remarks || (grade === 'A' ? 'Excellent' : grade === 'B' ? 'Good' : grade === 'C' ? 'Average' : 'Needs Improvement');
-                var resultHtml =
-                    '<div class="bg-white p-4 rounded shadow"><h3 class="font-bold text-lg">' + term + ' ' + year +
-                    '</h3><div class="overflow-x-auto"><table class="min-w-full border mt-2"><thead class="bg-gray-100"><tr><th>Subject</th><th>CA1</th><th>CA2</th><th>Exam</th><th>Total</th><th>Grade</th></tr></thead><tbody>' +
-                    subjectsResults.map(function(sub) {
-                        var total = (sub.ca1 || 0) + (sub.ca2 || 0) + (sub.exam || 0);
-                        var grd = total >= 80 ? 'A' : total >= 70 ? 'B' : total >= 60 ? 'C' : total >= 50 ? 'D' : 'F';
-                        return '<tr><td>' + escapeHtml(sub.subject) + '</td><td class="text-center">' + (sub.ca1 || 0) +
-                            '</td><td class="text-center">' + (sub.ca2 || 0) + '</td><td class="text-center">' + (sub.exam || 0) +
-                            '</td><td class="text-center font-bold">' + total + '</td><td class="text-center">' + grd + '</td></tr>';
-                    }).join('') +
-                    '</tbody></table></div><p class="mt-3"><strong>Average:</strong> ' + avg + '% (' + grade +
-                    ')</p><p><strong>Remarks:</strong> ' + escapeHtml(remarks) + '</p></div>';
-                if (subjectsResults.length === 0) resultHtml = '<div class="bg-yellow-50 p-4 rounded">No results found for this term.</div>';
-                document.getElementById('parentResultContainer').innerHTML = resultHtml;
-                window.parentCurrentResult = { student: student, term: term, year: year, subjectsResults: subjectsResults,
-                    remarks: remarks, avg: avg, grade: grade };
-            }
-            document.getElementById('parentLoadResultBtn').addEventListener('click', loadResult);
-            document.getElementById('parentPrintResultBtn').addEventListener('click', function() {
-                if (window.parentCurrentResult) {
-                    printResultSlip(window.parentCurrentResult.student.id, window.parentCurrentResult.term, window.parentCurrentResult.year);
-                } else showToast('Load a result first', true);
-            });
-            loadResult();
+            return enhancedResultView(false);
         }
 
         async function parentPaymentPortalView() {
